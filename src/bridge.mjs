@@ -341,6 +341,10 @@ export async function startBridge(cfg) {
 
     if (!usersById.has(authorId)) await refreshCaches();
     const ch = await getChannel(channelId);
+    const memberIds = Array.isArray(ch.member_ids) ? ch.member_ids.map(String) : [];
+    if (selfUser.id && memberIds.length > 0 && !memberIds.includes(selfUser.id)) {
+      return;
+    }
     const threadRootId = msg.thread_root_id ? String(msg.thread_root_id) : null;
     const mentionedHandles = extractMentionedHandles(plainText);
     const mentioned = isMentioned(plainText, selfUser.handle, msg.body, selfUser.id);

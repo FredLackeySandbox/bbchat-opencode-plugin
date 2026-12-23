@@ -13,6 +13,15 @@ const INTERNAL_NOTICE_PREFIXES = [
   "stopped before this turn started.",
   "operation interrupted: retrying empty response",
   "💾 self-improvement review",
+  "⚠️ hermes is shutting down",
+  "⚠ hermes is shutting down",
+  "hermes is shutting down",
+  "♻️ gateway online",
+  "♻ gateway online",
+  "gateway online —",
+  "gateway online -",
+  "gateway restarting",
+  "gateway shutting down",
 ];
 
 const EXACT_STATUS_PHRASES = [
