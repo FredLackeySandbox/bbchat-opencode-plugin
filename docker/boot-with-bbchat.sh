@@ -30,12 +30,16 @@ fi
 
 cd "$WORKSPACE"
 
-# Ensure opencode serve and opencode run share a known Basic-Auth password
+# Ensure opencode serve (--service), opencode pair, and opencode run share the same password
 export OPENCODE_PASSWORD="${OPENCODE_PASSWORD:-$(node -e 'import("node:crypto").then(c => console.log(c.randomBytes(24).toString("hex")))')}"
+node -e 'const fs = require("node:fs"); const p = process.argv[1]; const existing = fs.existsSync(p) ? JSON.parse(fs.readFileSync(p, "utf8")) : {}; existing.password = process.env.OPENCODE_PASSWORD; fs.writeFileSync(p, JSON.stringify(existing, null, 2) + "\n", { mode: 0o600 });' "$AGENT_ROOT/home/.config/opencode/service.json"
 
-# Start headless OpenCode server in background (serves v2 API + Web IDE)
+# Clear any stale service descriptor so `opencode pair` and `opencode` TUI attach to this daemon
+rm -f "$AGENT_ROOT/home/.local/state/opencode/service.json"
+
+# Start headless OpenCode server in service mode (serves v2 API + Web IDE + supports `opencode pair`)
 OPENCODE_HOSTNAME="${OPENCODE_HOSTNAME:-0.0.0.0}"
-opencode serve --hostname "$OPENCODE_HOSTNAME" --port 4096 &
+opencode serve --service --hostname "$OPENCODE_HOSTNAME" --port 4096 &
 OPENCODE_PID=$!
 
 cleanup() {
