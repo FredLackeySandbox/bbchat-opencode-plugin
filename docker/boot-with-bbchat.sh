@@ -33,8 +33,9 @@ cd "$WORKSPACE"
 # Ensure opencode serve and opencode run share a known Basic-Auth password
 export OPENCODE_PASSWORD="${OPENCODE_PASSWORD:-$(node -e 'import("node:crypto").then(c => console.log(c.randomBytes(24).toString("hex")))')}"
 
-# Start headless OpenCode server in background
-opencode serve --hostname 127.0.0.1 --port 4096 &
+# Start headless OpenCode server in background (serves v2 API + Web IDE)
+OPENCODE_HOSTNAME="${OPENCODE_HOSTNAME:-0.0.0.0}"
+opencode serve --hostname "$OPENCODE_HOSTNAME" --port 4096 &
 OPENCODE_PID=$!
 
 cleanup() {

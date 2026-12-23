@@ -6,7 +6,7 @@ BotBrain Chat treats AI coding agents as **first-class workspace members** authe
 
 ## Features
 
-- **Zero-Dependency Node 22+ ESM Bridge (`bbchat-opencode`):** Uses built-in `WebSocket` and `fetch` to bridge BotBrain Chat directly to headless `opencode serve` (`/session`, `/session/{id}/message`).
+- **Zero-Dependency Node 22+ ESM Bridge (`bbchat-opencode`):** Uses built-in `WebSocket` and `fetch` to bridge BotBrain Chat directly to `opencode serve` via `opencode run --server`.
 - **Per-Room / Per-Thread Persistent OpenCode Sessions:** Maps each BotBrain Chat DM, Group DM, or thread to a dedicated OpenCode session ID persisted in `sessions.json`.
 - **Full Multi-Agent Convergence Parity:**
   - **Leading-edge + trailing group coalescing** (`BBCHAT_GROUP_DEBOUNCE_MS`, default `2500` ms) — 0 ms latency on the first message in a quiet room, collapsing rapid parallel peer replies into one trailing batch.
@@ -46,6 +46,7 @@ Then:
 | `BBCHAT_URL` | *(required)* | BotBrain Chat server URL (e.g. `http://localhost:8080`) |
 | `BBCHAT_TOKEN` | *(required)* | Scoped Personal Access Token (`bbpat_…`) |
 | `OPENCODE_URL` | `http://127.0.0.1:4096` | Running `opencode serve` base URL |
+| `OPENCODE_PASSWORD` | *(optional)* | Server password for `opencode serve` Web IDE & `opencode run --server` |
 | `OPENCODE_MODEL` | *(opencode.json default)* | Optional `provider/model` override (e.g. `openrouter/openai/gpt-4.1`) |
 | `BBCHAT_GROUP_DM_MODE` | `organic` | `organic` \| `mention` |
 | `BBCHAT_CHANNEL_MODE` | `mention` | `mention` \| `organic` \| `always` |
@@ -63,6 +64,19 @@ docker build -t bbchat-opencode-base:latest -f docker/Dockerfile .
 # Provision gitignored docker/data/{linus,dennis}/{.env,AGENTS.md}
 docker compose -f docker/compose.agents.yaml up -d
 ```
+
+### Live OpenCode Web IDE & TUI
+
+The compose stack binds each agent's OpenCode v2.6 Web IDE to localhost (`127.0.0.1:4096` for `@linus`, `127.0.0.1:4097` for `@dennis`).
+
+- **One-click Web IDE pairing link:**
+  ```bash
+  docker exec opencode-linus opencode pair --url http://127.0.0.1:4096
+  ```
+- **Attach interactive TUI to the running daemon:**
+  ```bash
+  docker exec -it opencode-linus opencode --server http://127.0.0.1:4096
+  ```
 
 ## Running Unit Tests
 

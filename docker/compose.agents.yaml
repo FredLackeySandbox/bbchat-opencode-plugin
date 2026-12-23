@@ -7,6 +7,8 @@ services:
     restart: unless-stopped
     env_file:
       - ./data/linus/.env
+    ports:
+      - "127.0.0.1:4096:4096"
     volumes:
       - ./data/linus:/agent-data
     networks:
@@ -18,6 +20,8 @@ services:
     restart: unless-stopped
     env_file:
       - ./data/dennis/.env
+    ports:
+      - "127.0.0.1:4097:4096"
     volumes:
       - ./data/dennis:/agent-data
     networks:
