@@ -70,10 +70,11 @@ describe("bbchat-opencode core", () => {
     assert.equal(isMentioned("Ping @dennis", "linus"), false);
   });
 
-  it("formats room context and coalesces bursts cleanly", async () => {
-    const ctx = formatRoomContext({
+  it("formats compact session-init + delta room context and coalesces bursts cleanly", async () => {
+    const initCtx = formatRoomContext({
       selfName: "Linus Torvalds",
       selfHandle: "linus",
+      channelId: "01a2a281-d198-73ac-94c5-63023ea12a16",
       channelKind: "group_direct",
       channelName: "Linus Torvalds, Dennis Ritchie",
       participants: ["Alice (@alice)", "Linus Torvalds (@linus)", "Dennis Ritchie (@dennis)"],
@@ -81,9 +82,39 @@ describe("bbchat-opencode core", () => {
       mentionedHandles: [],
       threadRootId: null,
       body: "Hi team!",
+      isSessionInit: true,
     });
-    assert.match(ctx, /you=Linus Torvalds \(@linus\)/);
-    assert.match(ctx, /room=group_dm/);
+    assert.match(initCtx, /^\[bbchat session: you=Linus Torvalds \(@linus\) \| room=group_dm id=01a2a281-d198-73ac-94c5-63023ea12a16 \| members=Alice \(@alice\), Dennis Ritchie \(@dennis\), Linus Torvalds \(@linus\)\]\nAlice \(@alice\): Hi team!$/);
+    assert.doesNotMatch(initCtx, /"Linus Torvalds, Dennis Ritchie"/);
+
+    const deltaCtx = formatRoomContext({
+      selfName: "Linus Torvalds",
+      selfHandle: "linus",
+      channelId: "01a2a281-d198-73ac-94c5-63023ea12a16",
+      channelKind: "group_direct",
+      participants: ["Alice (@alice)", "Linus Torvalds (@linus)", "Dennis Ritchie (@dennis)"],
+      senderLabel: "Dennis Ritchie (@dennis)",
+      mentionedHandles: [],
+      body: "Good morning!",
+      isSessionInit: false,
+      membersUpdated: false,
+    });
+    assert.equal(deltaCtx, "Dennis Ritchie (@dennis): Good morning!");
+
+    const largeRoom = formatRoomContext({
+      selfName: "Linus Torvalds",
+      selfHandle: "linus",
+      channelId: "01a2a281-0000-0000-0000-000000000001",
+      channelKind: "public",
+      channelName: "general",
+      participants: Array.from({ length: 25 }, (_, i) => `User ${i} (@user${i})`),
+      senderLabel: "Alice (@alice)",
+      mentionedHandles: ["linus"],
+      body: "@linus thoughts?",
+      isSessionInit: true,
+    });
+    assert.match(largeRoom, /room=#general id=01a2a281-0000-0000-0000-000000000001 \| members=25 members\]/);
+    assert.match(largeRoom, /\[mentions: @linus\]/);
 
     const batches = [];
     const coalescer = new GroupCoalescer(50, (_k, items) => batches.push(items));

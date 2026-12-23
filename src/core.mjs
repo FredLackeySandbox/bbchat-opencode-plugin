@@ -241,41 +241,80 @@ export function isMentioned(text, selfHandle, bodyJson = null, selfUserId = "") 
   return false;
 }
 
-/** Build an unbiased full-name room context header for multi-participant rooms. */
+export const MAX_INLINE_MEMBERS = 20;
+
+/** Format a compact, ID-anchored room label (never dumps participant name streams). */
+export function formatRoomIdLabel(channelKind, channelId, channelName = "") {
+  const kind = String(channelKind || "public");
+  const idPart = channelId ? ` id=${channelId}` : "";
+  if (kind === "direct") return `dm${idPart}`;
+  if (kind === "group_direct") return `group_dm${idPart}`;
+  const slug = String(channelName || "").replace(/^#/, "").trim();
+  if (kind === "private") return `${slug ? `private:#${slug}` : "private"}${idPart}`;
+  return `${slug ? `#${slug}` : kind}${idPart}`;
+}
+
+/** Format a deterministic, bounded member summary (safe for 1,000-member channels). */
+export function formatMembersSummary(participants = [], maxInline = MAX_INLINE_MEMBERS) {
+  const unique = [...new Set(participants.map((p) => String(p || "").trim()).filter(Boolean))].sort();
+  if (unique.length === 0) return "";
+  if (unique.length > maxInline) return `${unique.length} members`;
+  return unique.join(", ");
+}
+
+/**
+ * Format compact session-init + lightweight per-turn BotBrain Chat prompts.
+ *
+ * - Turn 1 (`isSessionInit=true`): emits a single `[bbchat session: ...]` header anchored by channel ID.
+ * - Membership change (`membersUpdated=true`): emits a 1-line `[bbchat members: ...]` delta.
+ * - Subsequent turns: emits only `Sender (@handle): message` (plus `[mentions: ...]` if present).
+ */
 export function formatRoomContext({
   selfName,
   selfHandle,
+  channelId = "",
   channelKind,
-  channelName,
-  participants,
+  channelName = "",
+  participants = [],
   senderLabel,
-  mentionedHandles,
-  threadRootId,
+  mentionedHandles = [],
+  threadRootId = null,
   body,
   historyLines = [],
+  isBatch = false,
+  isSessionInit = true,
+  membersUpdated = false,
 }) {
-  const roomLabel =
-    channelKind === "direct"
-      ? "dm"
-      : channelKind === "group_direct"
-        ? `group_dm ("${channelName}")`
-        : `${channelKind} (#${channelName})`;
+  const lines = [];
+  const membersSummary = formatMembersSummary(participants);
 
-  const parts = [`you=${selfName} (@${selfHandle})`, `room=${roomLabel}`];
-  if (participants?.length) parts.push(`participants=${participants.join(", ")}`);
-  parts.push(`sender=${senderLabel}`);
-  if (mentionedHandles?.length) {
-    parts.push(`mentions=${mentionedHandles.map((h) => `@${h}`).join(", ")}`);
+  if (isSessionInit) {
+    const parts = [
+      `you=${selfName} (@${selfHandle})`,
+      `room=${formatRoomIdLabel(channelKind, channelId, channelName)}`,
+    ];
+    if (membersSummary) parts.push(`members=${membersSummary}`);
+    if (threadRootId) parts.push(`thread=${threadRootId}`);
+    lines.push(`[bbchat session: ${parts.join(" | ")}]`);
+  } else if (membersUpdated && membersSummary) {
+    lines.push(`[bbchat members: ${membersSummary}]`);
   }
-  if (threadRootId) parts.push(`thread=${threadRootId}`);
 
-  const lines = [`[bbchat context: ${parts.join(" | ")}]`];
   if (historyLines.length > 0) {
     lines.push("[recent room messages]");
     lines.push(...historyLines);
     lines.push("[new message(s)]");
   }
-  lines.push(body);
+
+  if (mentionedHandles?.length) {
+    lines.push(`[mentions: ${mentionedHandles.map((h) => `@${h}`).join(", ")}]`);
+  }
+
+  if (isBatch) {
+    lines.push(body);
+  } else {
+    lines.push(senderLabel ? `${senderLabel}: ${body}` : body);
+  }
   return lines.join("\n");
 }
 

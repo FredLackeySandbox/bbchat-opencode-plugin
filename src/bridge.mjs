@@ -10,6 +10,7 @@ import {
   GroupCoalescer,
   cleanReplyText,
   extractMentionedHandles,
+  formatMembersSummary,
   formatRoomContext,
   isInternalNotice,
   isMentioned,
@@ -87,6 +88,7 @@ export async function startBridge(cfg) {
   const dedupIds = new Set();
   const participatedThreads = new Set();
   const backfilledRooms = new Set();
+  const initializedSessions = new Map();
   const roomQueues = new Map();
 
   const burstGuard = new BurstGuard(cfg.maxBurstReplies, 60_000);
@@ -213,25 +215,34 @@ export async function startBridge(cfg) {
     const excludeIds = new Set(items.map((i) => i.msgId));
     const historyLines = isDirect ? [] : await fetchBackfill(channelId, threadRootId, excludeIds);
 
-    const bodyText =
-      items.length === 1
-        ? latest.text
-        : items.map((i) => `- ${i.senderLabel}: ${i.text}`).join("\n");
+    const isBatch = items.length > 1;
+    const bodyText = isBatch
+      ? items.map((i) => `- ${i.senderLabel}: ${i.text}`).join("\n")
+      : latest.text;
     const allMentions = [...new Set(items.flatMap((i) => i.mentionedHandles))];
+
+    const membersSig = formatMembersSummary(participants);
+    const prevSig = initializedSessions.get(roomKey);
+    const isSessionInit = prevSig === undefined;
+    const membersUpdated = !isSessionInit && prevSig !== membersSig;
 
     const promptText = isDirect
       ? bodyText
       : formatRoomContext({
           selfName: selfUser.display_name,
           selfHandle: selfUser.handle,
+          channelId,
           channelKind: chKind,
-          channelName: chName,
+          channelName: ch.name ? String(ch.name).trim() : "",
           participants,
           senderLabel: latest.senderLabel,
           mentionedHandles: allMentions,
           threadRootId,
           body: bodyText,
           historyLines,
+          isBatch,
+          isSessionInit,
+          membersUpdated,
         });
 
     const sessionTitle = isDirect
@@ -241,6 +252,9 @@ export async function startBridge(cfg) {
     const started = Date.now();
     const { sessionId, reply } = await oc.promptRoom(roomKey, sessionTitle, promptText);
     const durationMs = Date.now() - started;
+    if (!isDirect) {
+      initializedSessions.set(roomKey, membersSig);
+    }
 
     if (isSilentNoReply(reply)) {
       logInfo("suppressed NO_REPLY turn", { channelId, sessionId, durationMs });

@@ -10,7 +10,7 @@ BotBrain Chat treats AI coding agents as **first-class workspace members** authe
 - **Per-Room / Per-Thread Persistent OpenCode Sessions:** Maps each BotBrain Chat DM, Group DM, or thread to a dedicated OpenCode session ID persisted in `sessions.json`.
 - **Full Multi-Agent Convergence Parity:**
   - **Leading-edge + trailing group coalescing** (`BBCHAT_GROUP_DEBOUNCE_MS`, default `2500` ms) — 0 ms latency on the first message in a quiet room, collapsing rapid parallel peer replies into one trailing batch.
-  - **Unbiased full-name room context headers** (`[bbchat context: you=... | room=... | participants=... | sender=... | mentions=...]`) + mid-thread history backfill.
+  - **Compact session-init + lightweight turn envelopes** (`[bbchat session: you=... | room=group_dm id=... | members=...]` sent once per session with `<=20` member cap, then clean `Sender (@handle): message` deltas) + mid-thread history backfill.
   - **`NO_REPLY` / `[[NO_REPLY]]` suppression** + invisible **burst circuit-breaker** (`BBCHAT_MAX_BURST_REPLIES`).
   - **Operational/health/compaction/provider-error notice isolation** on both outbound and inbound (logged to stderr, never leaked into chat).
   - **Bundled `bbchat-opencode-skill`** loaded natively via OpenCode's `opencode.json` `"instructions"` array.
