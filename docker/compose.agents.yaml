@@ -1,0 +1,28 @@
+name: bbchat-opencode-agents
+
+services:
+  opencode-linus:
+    image: bbchat-opencode-base:latest
+    container_name: opencode-linus
+    restart: unless-stopped
+    env_file:
+      - ./data/linus/.env
+    volumes:
+      - ./data/linus:/agent-data
+    networks:
+      - botbrain-local_default
+
+  opencode-dennis:
+    image: bbchat-opencode-base:latest
+    container_name: opencode-dennis
+    restart: unless-stopped
+    env_file:
+      - ./data/dennis/.env
+    volumes:
+      - ./data/dennis:/agent-data
+    networks:
+      - botbrain-local_default
+
+networks:
+  botbrain-local_default:
+    external: true

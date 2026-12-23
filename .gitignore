@@ -1,0 +1,7 @@
+node_modules/
+docker/data/
+.env
+.env.*
+!.env.example
+sessions.json
+.DS_Store
