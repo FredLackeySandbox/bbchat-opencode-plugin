@@ -1,20 +1,28 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { describe, it } from "node:test";
 
+import { CLIENT_ID } from "../src/bridge.mjs";
 import {
   BurstGuard,
   GroupCoalescer,
+  buildWsHelloFrame,
   cleanReplyText,
   computeStaggerDelayMs,
+  createInstallationIdStore,
   extractMentionedHandles,
   extractOpenCodeReply,
   extractReactionDirective,
   formatRoomContext,
+  generateInstallationId,
   isDirectMention,
   isInternalNotice,
   isMentioned,
   isSilentNoReply,
   markdownToRichText,
+  normalizeInstallationId,
   parseOpenCodeNdjson,
 } from "../src/core.mjs";
 
@@ -186,5 +194,48 @@ describe("bbchat-opencode core", () => {
     assert.equal(guard.allow("r1", 1000), true);
     assert.equal(guard.allow("r1", 2000), true);
     assert.equal(guard.allow("r1", 3000), false);
+  });
+
+  it("supports client identification and persistent installation IDs", () => {
+    assert.equal(CLIENT_ID, "bbchat-opencode/0.1.0");
+    assert.equal(normalizeInstallationId(" k7m9p2x4qr "), "K7M9P2X4QR");
+    assert.equal(normalizeInstallationId("bad"), null);
+    assert.match(generateInstallationId(10), /^[ABCDEFGHJKMNPQRSTVWXYZ23456789]{10}$/);
+    assert.deepEqual(buildWsHelloFrame(CLIENT_ID, null), { type: "hello", client: "bbchat-opencode/0.1.0" });
+    assert.deepEqual(buildWsHelloFrame(CLIENT_ID, "k7m9p2x4qr"), {
+      type: "hello",
+      client: "bbchat-opencode/0.1.0",
+      installation_id: "K7M9P2X4QR",
+    });
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bbchat-opencode-id-"));
+    const idFile = path.join(dir, ".bbchat-installation-id");
+    try {
+      const store1 = createInstallationIdStore({ filePath: idFile, env: {} });
+      assert.equal(store1.get(), null);
+      const captured = store1.captureFromResponse(
+        new Response("{}", { status: 200, headers: { "X-BBChat-Installation-Id": "a2b3c4d5e6" } }),
+        {},
+      );
+      assert.equal(captured, "A2B3C4D5E6");
+      assert.equal(fs.readFileSync(idFile, "utf8").trim(), "A2B3C4D5E6");
+
+      const store2 = createInstallationIdStore({ filePath: idFile, env: {} });
+      assert.equal(store2.get(), "A2B3C4D5E6");
+
+      const storeEnv = createInstallationIdStore({
+        filePath: idFile,
+        env: { BBCHAT_INSTALLATION_ID: "envoverride1" },
+      });
+      assert.equal(storeEnv.get(), "ENVOVERRIDE1");
+
+      const fallbackFile = path.join(dir, "fallback-id");
+      const storeFallback = createInstallationIdStore({ filePath: fallbackFile, env: {} });
+      const gen = storeFallback.captureFromResponse(new Response("{}", { status: 200 }), {});
+      assert.match(gen || "", /^[ABCDEFGHJKMNPQRSTVWXYZ23456789]{10}$/);
+      assert.equal(fs.readFileSync(fallbackFile, "utf8").trim(), gen);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

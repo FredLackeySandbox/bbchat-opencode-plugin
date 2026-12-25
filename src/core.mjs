@@ -2,6 +2,88 @@
  * Zero-dependency BotBrain Chat protocol & multi-participant convergence core
  * for OpenCode (`bbchat-opencode-plugin`).
  */
+import { randomBytes } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+
+export const INSTALLATION_ID_RE = /^[A-Z0-9]{6,16}$/;
+export const CROCKFORD_ALPHABET = "ABCDEFGHJKMNPQRSTVWXYZ23456789";
+
+export function readPackageVersion(pkgUrl = new URL("../package.json", import.meta.url)) {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(pkgUrl, "utf8"));
+    if (typeof parsed?.version === "string" && parsed.version.trim()) {
+      return parsed.version.trim();
+    }
+  } catch {}
+  return "0.1.0";
+}
+
+export function normalizeInstallationId(raw) {
+  const s = String(raw ?? "").trim().toUpperCase();
+  return INSTALLATION_ID_RE.test(s) ? s : null;
+}
+
+export function generateInstallationId(length = 10) {
+  const bytes = randomBytes(length);
+  let out = "";
+  for (let i = 0; i < length; i += 1) {
+    out += CROCKFORD_ALPHABET[bytes[i] % CROCKFORD_ALPHABET.length];
+  }
+  return out;
+}
+
+export function createInstallationIdStore({ filePath = "", env = process.env, explicitId = "" } = {}) {
+  const resolvedPath = filePath ? String(filePath) : null;
+  const override = normalizeInstallationId(explicitId || env?.BBCHAT_INSTALLATION_ID || "");
+  let currentId = override;
+
+  if (!currentId && resolvedPath) {
+    try {
+      if (fs.existsSync(resolvedPath)) {
+        currentId = normalizeInstallationId(fs.readFileSync(resolvedPath, "utf8"));
+      }
+    } catch {}
+  }
+
+  const persist = (id) => {
+    if (!resolvedPath || override) return;
+    try {
+      fs.mkdirSync(path.dirname(resolvedPath), { recursive: true });
+      fs.writeFileSync(resolvedPath, `${id}\n`, { encoding: "utf8", mode: 0o600 });
+    } catch {}
+  };
+
+  return {
+    filePath: resolvedPath,
+    get() {
+      return currentId;
+    },
+    captureFromResponse(res, parsedBody = null) {
+      if (currentId) return currentId;
+      const fromHeader = normalizeInstallationId(res?.headers?.get?.("x-bbchat-installation-id"));
+      const fromBody = normalizeInstallationId(parsedBody?.installation_id);
+      const chosen = fromHeader || fromBody || (res?.ok ? generateInstallationId(10) : null);
+      if (!chosen) return null;
+      currentId = chosen;
+      persist(chosen);
+      return currentId;
+    },
+    ensureLocal() {
+      if (currentId) return currentId;
+      currentId = generateInstallationId(10);
+      persist(currentId);
+      return currentId;
+    },
+  };
+}
+
+export function buildWsHelloFrame(clientId, installationId = null) {
+  const frame = { type: "hello", client: clientId };
+  const id = normalizeInstallationId(installationId);
+  if (id) frame.installation_id = id;
+  return frame;
+}
 
 const NO_REPLY_RE =
   /^\s*(?:[`*_~]*)(?:\[\[\s*NO_REPLY\s*\]\]|\[\s*NO_REPLY\s*\]|NO_REPLY|<\s*no_reply\s*\/?>|\[\s*no\s+reply(?:\s+sent|\s+needed)?\s*\]|\(\s*no\s+reply(?:\s+sent|\s+needed)?\s*\)|no\s+reply\s+needed\.?)(?:[`*_~]*)\s*$/i;
