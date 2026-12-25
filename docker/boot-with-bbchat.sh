@@ -3,7 +3,17 @@ set -euo pipefail
 
 AGENT_ROOT="/agent-data"
 WORKSPACE="$AGENT_ROOT/workspace"
-mkdir -p "$WORKSPACE" "$AGENT_ROOT/home/.config/opencode"
+mkdir -p \
+  "$WORKSPACE" \
+  "$AGENT_ROOT/home/.config/opencode/skills/bbchat-opencode-skill" \
+  "$AGENT_ROOT/home/.config/opencode/skills/bbchat-etiquette"
+
+cp /opt/bbchat-opencode/skills/bbchat-opencode-skill/SKILL.md \
+   "$AGENT_ROOT/home/.config/opencode/skills/bbchat-opencode-skill/SKILL.md"
+if [[ -f /opt/bbchat-opencode/skills/bbchat-etiquette/SKILL.md ]]; then
+  cp /opt/bbchat-opencode/skills/bbchat-etiquette/SKILL.md \
+     "$AGENT_ROOT/home/.config/opencode/skills/bbchat-etiquette/SKILL.md"
+fi
 
 # Copy persona AGENTS.md into workspace if provided
 if [[ -f "$AGENT_ROOT/AGENTS.md" ]]; then
@@ -19,7 +29,8 @@ if [[ ! -f "$WORKSPACE/opencode.json" ]]; then
   "model": "${MODEL}",
   "instructions": [
     "AGENTS.md",
-    "/opt/bbchat-opencode/skills/bbchat-opencode-skill/SKILL.md"
+    "/opt/bbchat-opencode/skills/bbchat-opencode-skill/SKILL.md",
+    "/opt/bbchat-opencode/skills/bbchat-etiquette/SKILL.md"
   ],
   "permission": {
     "*": "deny"

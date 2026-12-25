@@ -6,6 +6,53 @@
 const NO_REPLY_RE =
   /^\s*(?:[`*_~]*)(?:\[\[\s*NO_REPLY\s*\]\]|\[\s*NO_REPLY\s*\]|NO_REPLY|<\s*no_reply\s*\/?>|\[\s*no\s+reply(?:\s+sent|\s+needed)?\s*\]|\(\s*no\s+reply(?:\s+sent|\s+needed)?\s*\)|no\s+reply\s+needed\.?)(?:[`*_~]*)\s*$/i;
 
+const REACT_DIRECTIVE_RE = /\[\[\s*REACT\s*:\s*([^\]]+?)\s*\]\]/gi;
+
+const EMOJI_TO_SHORTCODE = {
+  "👍": "thumbsup",
+  "👎": "thumbsdown",
+  "✅": "white_check_mark",
+  "🔥": "fire",
+  "🎉": "tada",
+  "❤️": "heart",
+  "❤": "heart",
+  "👀": "eyes",
+  "🚀": "rocket",
+  "🙌": "raised_hands",
+  "💡": "bulb",
+  "👏": "clap",
+  "😄": "smile",
+  "🤔": "thinking_face",
+};
+
+const SHORTCODE_TO_EMOJI = Object.fromEntries(
+  Object.entries(EMOJI_TO_SHORTCODE).map(([emoji, sc]) => [sc, emoji]),
+);
+
+export function extractReactionDirective(raw) {
+  const cleaned = cleanReplyText(raw);
+  if (!cleaned) return { reaction: null, remainingText: "" };
+  let reaction = null;
+  const stripped = cleaned
+    .replace(REACT_DIRECTIVE_RE, (_m, token) => {
+      if (!reaction) {
+        const val = String(token || "").trim().replace(/^:|:$/g, "");
+        if (val) {
+          if (EMOJI_TO_SHORTCODE[val]) {
+            reaction = { emoji: val, shortcode: EMOJI_TO_SHORTCODE[val] };
+          } else {
+            const sc = val.toLowerCase().replace(/\s+/g, "_");
+            reaction = { emoji: SHORTCODE_TO_EMOJI[sc] || "👍", shortcode: sc };
+          }
+        }
+      }
+      return "";
+    })
+    .replace(/^`+\s*`+$/g, "")
+    .trim();
+  return { reaction, remainingText: stripped };
+}
+
 const INTERNAL_NOTICE_PREFIXES = [
   "⚡ interrupting current task",
   "↪ redirected current run",
@@ -231,23 +278,44 @@ export function extractMentionedHandles(text) {
   return [...seen];
 }
 
-export function isMentioned(text, selfHandle, bodyJson = null, selfUserId = "") {
+export function isDirectMention(text, selfHandle, bodyJson = null, selfUserId = "") {
   const handles = extractMentionedHandles(text);
   const self = String(selfHandle || "").toLowerCase();
-  if (
-    (self && handles.includes(self)) ||
-    handles.includes("channel") ||
-    handles.includes("here") ||
-    handles.includes("everyone")
-  ) {
-    return true;
-  }
+  if (self && handles.includes(self)) return true;
   if (selfUserId && bodyJson) {
     try {
       if (JSON.stringify(bodyJson).includes(`"user_id":"${selfUserId}"`)) return true;
     } catch {}
   }
   return false;
+}
+
+export function isMentioned(text, selfHandle, bodyJson = null, selfUserId = "") {
+  if (isDirectMention(text, selfHandle, bodyJson, selfUserId)) return true;
+  const handles = extractMentionedHandles(text);
+  return handles.includes("channel") || handles.includes("here") || handles.includes("everyone");
+}
+
+export function computeStaggerDelayMs({
+  isDirect = false,
+  isDirectMention: directMention = false,
+  recentlyParticipated = false,
+  minMs = 2000,
+  maxMs = 10_000,
+  recentMinMs = 1200,
+  recentMaxMs = 3500,
+  random = Math.random,
+} = {}) {
+  if (isDirect || directMention) return 0;
+  const rnd = typeof random === "function" ? random : Math.random;
+  if (recentlyParticipated) {
+    const lo = Math.max(0, recentMinMs ?? 1200);
+    const hi = Math.max(lo, recentMaxMs ?? 3500);
+    return Math.round(lo + rnd() * (hi - lo));
+  }
+  const lo = Math.max(0, minMs ?? 2000);
+  const hi = Math.max(lo, maxMs ?? 10_000);
+  return Math.round(lo + rnd() * (hi - lo));
 }
 
 export const MAX_INLINE_MEMBERS = 20;
@@ -290,6 +358,8 @@ export function formatRoomContext({
   threadRootId = null,
   body,
   historyLines = [],
+  roomUpdateLines = [],
+  activeTypers = [],
   isBatch = false,
   isSessionInit = true,
   membersUpdated = false,
@@ -324,6 +394,19 @@ export function formatRoomContext({
   } else {
     lines.push(senderLabel ? `${senderLabel}: ${body}` : body);
   }
+
+  if (roomUpdateLines?.length) {
+    lines.push("[room activity while you waited]");
+    lines.push(...roomUpdateLines);
+    lines.push(
+      "[etiquette check: if a teammate already covered this, react with [[REACT:👍]] or output NO_REPLY instead of repeating them.]",
+    );
+  }
+
+  if (activeTypers?.length) {
+    lines.push(`[currently typing: ${activeTypers.join(", ")}]`);
+  }
+
   return lines.join("\n");
 }
 
@@ -372,47 +455,102 @@ export function extractOpenCodeReply(resp) {
   return textChunks.join("\n\n").trim();
 }
 
-/** Leading-edge + trailing group coalescer (0 ms first message, batches rapid peer replies). */
+/** Stagger-aware, typing-aware & busy-aware group coalescer. */
 export class GroupCoalescer {
-  constructor(debounceMs, onFlush) {
+  constructor(
+    debounceMs,
+    onFlush,
+    { typingHoldMaxMs = 20_000, typingStepMs = 4000, isPeerTyping = null } = {},
+  ) {
     this.debounceMs = Math.max(0, Number(debounceMs) || 0);
     this.onFlush = onFlush;
+    const holdMax = typingHoldMaxMs == null ? 20_000 : Number(typingHoldMaxMs);
+    const stepMs = typingStepMs == null ? 4000 : Number(typingStepMs);
+    this.typingHoldMaxMs = Math.max(this.debounceMs, Number.isFinite(holdMax) ? holdMax : 20_000);
+    this.typingStepMs = Math.max(25, Number.isFinite(stepMs) ? stepMs : 4000);
+    this.isPeerTyping = typeof isPeerTyping === "function" ? isPeerTyping : null;
     this.lastFlushAt = new Map();
     this.buffers = new Map();
     this.timers = new Map();
+    this.firstBufferedAt = new Map();
+    this.busy = new Set();
   }
 
-  push(key, item) {
-    if (this.debounceMs === 0) {
+  markBusy(key) {
+    this.busy.add(key);
+  }
+
+  markIdle(key) {
+    this.busy.delete(key);
+    this.lastFlushAt.set(key, Date.now());
+    const buf = this.buffers.get(key);
+    if (buf && buf.length > 0 && !this.timers.has(key)) {
+      this.#schedule(key, this.debounceMs);
+    }
+  }
+
+  push(key, item, { urgent = false, delayMs = undefined } = {}) {
+    if (urgent && !this.busy.has(key) && !this.timers.has(key)) {
+      this.lastFlushAt.set(key, Date.now());
+      void this.onFlush(key, [item]);
+      return;
+    }
+    if (delayMs === 0 && this.debounceMs === 0 && !this.busy.has(key)) {
+      this.lastFlushAt.set(key, Date.now());
       void this.onFlush(key, [item]);
       return;
     }
     const now = Date.now();
-    const last = this.lastFlushAt.get(key) ?? 0;
-    const hasPending = this.timers.has(key);
-
-    if (!hasPending && now - last >= this.debounceMs) {
-      this.lastFlushAt.set(key, now);
-      void this.onFlush(key, [item]);
-      return;
+    this.#buffer(key, item, now);
+    if (!this.busy.has(key)) {
+      const waitMs = urgent
+        ? Math.min(250, this.debounceMs)
+        : Math.max(0, delayMs ?? this.debounceMs);
+      this.#schedule(key, waitMs);
     }
+  }
 
+  #buffer(key, item, now) {
     const buf = this.buffers.get(key) ?? [];
+    if (buf.length === 0) this.firstBufferedAt.set(key, now);
     buf.push(item);
     this.buffers.set(key, buf);
+  }
 
+  #schedule(key, delayMs) {
     const existing = this.timers.get(key);
     if (existing) clearTimeout(existing);
-
     const timer = setTimeout(() => {
-      this.timers.delete(key);
-      const items = this.buffers.get(key) ?? [];
-      this.buffers.delete(key);
-      if (items.length > 0) {
+      void (async () => {
+        this.timers.delete(key);
+        if (this.busy.has(key)) return;
+        const items = this.buffers.get(key) ?? [];
+        if (items.length === 0) {
+          this.firstBufferedAt.delete(key);
+          return;
+        }
+        const now = Date.now();
+        const waited = now - (this.firstBufferedAt.get(key) ?? now);
+        let peerTyping = false;
+        if (this.isPeerTyping) {
+          try {
+            peerTyping = Boolean(await this.isPeerTyping(key));
+          } catch {
+            peerTyping = false;
+          }
+        }
+        if (peerTyping && waited < this.typingHoldMaxMs) {
+          const remaining = this.typingHoldMaxMs - waited;
+          const jitteredStep = Math.round(this.typingStepMs * (0.85 + Math.random() * 0.4));
+          this.#schedule(key, Math.max(25, Math.min(jitteredStep, remaining)));
+          return;
+        }
+        this.buffers.delete(key);
+        this.firstBufferedAt.delete(key);
         this.lastFlushAt.set(key, Date.now());
         void this.onFlush(key, items);
-      }
-    }, this.debounceMs);
+      })();
+    }, delayMs);
     this.timers.set(key, timer);
   }
 
@@ -420,6 +558,8 @@ export class GroupCoalescer {
     for (const timer of this.timers.values()) clearTimeout(timer);
     this.timers.clear();
     this.buffers.clear();
+    this.firstBufferedAt.clear();
+    this.busy.clear();
   }
 }
 
